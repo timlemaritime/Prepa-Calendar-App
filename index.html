@@ -122,6 +122,36 @@
       getActiveServiceWorker().catch((err) => console.warn('SW init:', err.message));
     }
 
+    async function broadcastPushStatus(explicitSource, explicitOrigin) {
+      const isIos = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+        (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+      const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+
+      if (isIos && !isStandalone) {
+        return replyToApp({ type: 'PUSH_STATUS', supported: false, needsIosInstall: true }, explicitSource, explicitOrigin);
+      }
+      if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+        return replyToApp({ type: 'PUSH_STATUS', supported: false }, explicitSource, explicitOrigin);
+      }
+      try {
+        const reg = await getActiveServiceWorker();
+        const sub = await reg.pushManager.getSubscription();
+        replyToApp({
+          type: 'PUSH_STATUS',
+          supported: true,
+          permission: Notification.permission,
+          subscribed: Boolean(sub),
+          subscription: sub ? sub.toJSON() : null
+        }, explicitSource, explicitOrigin);
+      } catch (err) {
+        replyToApp({ type: 'PUSH_STATUS', supported: false, reason: err.message }, explicitSource, explicitOrigin);
+      }
+    }
+
+    document.getElementById('appFrame').addEventListener('load', () => {
+      broadcastPushStatus();
+    });
+
     async function executePushSubscription() {
       const promptEl = document.getElementById('iosPushPrompt');
       if (promptEl) promptEl.style.display = 'none';
@@ -166,28 +196,9 @@
 
       const isIos = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
         (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-      const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
 
       if (type === 'CHECK_PUSH_STATUS') {
-        if (isIos && !isStandalone) {
-          return replyToApp({ type: 'PUSH_STATUS', supported: false, needsIosInstall: true }, event.source, event.origin);
-        }
-        if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
-          return replyToApp({ type: 'PUSH_STATUS', supported: false }, event.source, event.origin);
-        }
-        try {
-          const reg = await getActiveServiceWorker();
-          const sub = await reg.pushManager.getSubscription();
-          replyToApp({
-            type: 'PUSH_STATUS',
-            supported: true,
-            permission: Notification.permission,
-            subscribed: Boolean(sub),
-            subscription: sub ? sub.toJSON() : null
-          }, event.source, event.origin);
-        } catch (err) {
-          replyToApp({ type: 'PUSH_STATUS', supported: false, reason: err.message }, event.source, event.origin);
-        }
+        return broadcastPushStatus(event.source, event.origin);
       }
 
       if (type === 'SUBSCRIBE_PUSH') {
